@@ -1,0 +1,170 @@
+import { createSignal, For } from "solid-js";
+import {
+  DndContext,
+  DragOverlay,
+  useDraggable,
+  useDroppable,
+  SortableContext,
+  verticalListSortingStrategy,
+  arrayMove,
+} from "@dnd-kit/core";
+import { 
+  SortableElement, 
+  useSortable 
+} from "@dnd-kit/sortable";
+
+// --- Components ---
+
+// 1. The Source Item (The "Template")
+const SourceItem = (props) => {
+  const { setNodeRef, attributes, listeners } = useDraggable({
+    id: `source-${props.type}`,
+    data: { type: props.type, isSource: true }
+  });
+
+  return (
+    <div 
+      ref={setNodeRef} 
+      {...listeners} 
+      {...attributes}
+      class="p-4 bg-white border cursor-grab mb-2 rounded shadow-sm hover:border-blue-500"
+    >
+      Add {props.type}
+    </div>
+  );
+};
+
+// 2. The Sortable Canvas Item (The "Instance")
+const CanvasItem = (props) => {
+  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+    id: props.instanceId,
+  });
+
+  const style = {
+    transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
+    transition,
+  };
+
+  return (
+    <div 
+      ref={setNodeRef} 
+      style={style} 
+      class="flex items-center justify-between p-4 bg-gray-50 border mb-2 rounded group"
+    >
+      <div {...listeners} {...attributes} class="cursor-grab flex-1">
+        <strong>{props.index + 1}.</strong> {props.type}
+        {/* Hidden input for Form Submission */}
+        <input type="hidden" name={`element_${props.index}`} value={props.type} />
+        <input type="hidden" name={`order_${props.index}`} value={props.index} />
+      </div>
+      
+      <button 
+        type="button"
+        onClick={() => props.onRemove(props.instanceId)}
+        class="text-red-500 opacity-0 group-hover:opacity-100 px-2"
+      >
+        Remove
+      </button>
+    </div>
+  );
+};
+
+// --- Main App ---
+
+export default function App() {
+  const sourceElements = ["Header", "Paragraph", "Button", "Image"];
+  const [canvasItems, setCanvasItems] = createSignal([]); // { instanceId, type }
+  
+  const handleDragEnd = (event) => {
+    const { active, over } = event;
+
+    if (!over) return;
+
+    // Logic: If dragging from Source to Canvas
+    if (active.data.current?.isSource && over.id === "canvas") {
+      const newId = `item-${Date.now()}`;
+      setCanvasItems([...canvasItems(), { 
+        instanceId: newId, 
+        type: active.data.current.type 
+      }]);
+    } 
+    
+    // Logic: Sorting within Canvas
+    else if (active.id !== over.id) {
+      setCanvasItems((items) => {
+        const oldIndex = items.findIndex((i) => i.instanceId === active.id);
+        const newIndex = items.findIndex((i) => i.instanceId === over.id);
+        return arrayMove(items, oldIndex, newIndex);
+      });
+    }
+  };
+
+  const removeItem = (id) => {
+    setCanvasItems(canvasItems().filter(item => item.instanceId !== id));
+  };
+
+  return (
+    <div class="p-8 max-w-4xl mx-auto">
+      <h1 class="text-2xl font-bold mb-6">Form Builder</h1>
+      
+      <DndContext onDragEnd={handleDragEnd}>
+        <div class="grid grid-cols-3 gap-8">
+          
+          {/* Sidebar */}
+          <div class="col-span-1 border-r pr-4">
+            <h3 class="font-semibold mb-4 text-gray-500">Elements</h3>
+            <For each={sourceElements}>
+              {(type) => <SourceItem type={type} />}
+            </For>
+          </div>
+
+          {/* Main Form Area */}
+          <form 
+            action="/api/submit" 
+            method="POST" 
+            class="col-span-2"
+          >
+            <h3 class="font-semibold mb-4 text-gray-500">Your Form Layout</h3>
+            
+            <DroppableCanvas id="canvas">
+              <SortableContext 
+                items={canvasItems().map(i => i.instanceId)} 
+                strategy={verticalListSortingStrategy}
+              >
+                <div class="min-h-[300px] border-2 border-dashed border-gray-200 p-4 rounded-lg bg-gray-50/50">
+                  <For each={canvasItems()}>
+                    {(item, index) => (
+                      <CanvasItem 
+                        instanceId={item.instanceId} 
+                        type={item.type} 
+                        index={index()} 
+                        onRemove={removeItem}
+                      />
+                    )}
+                  </For>
+                  
+                  {canvasItems().length === 0 && (
+                    <p class="text-center text-gray-400 mt-20">Drag elements here</p>
+                  )}
+                </div>
+              </SortableContext>
+            </DroppableCanvas>
+
+            <button 
+              type="submit" 
+              class="mt-6 w-full bg-blue-600 text-white py-2 rounded font-medium"
+            >
+              Save Configuration
+            </button>
+          </form>
+        </div>
+      </DndContext>
+    </div>
+  );
+}
+
+// Simple Droppable Wrapper for the Canvas
+function DroppableCanvas(props) {
+  const { setNodeRef } = useDroppable({ id: props.id });
+  return <div ref={setNodeRef}>{props.children}</div>;
+}
